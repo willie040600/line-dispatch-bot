@@ -13,6 +13,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 Copy-Item (Join-Path $root 'installer\*') $out
 Copy-Item (Join-Path $root 'worker.py') $out
+Copy-Item (Join-Path $root 'launcher.py') $out
 foreach ($f in 'worker_key.txt', 'worker_config.json', 'worker.log') {   # 保險：金鑰和紀錄絕對不能進安裝包
     if (Test-Path (Join-Path $out $f)) { Remove-Item (Join-Path $out $f) }
 }

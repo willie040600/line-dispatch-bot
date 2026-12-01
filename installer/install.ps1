@@ -45,7 +45,7 @@ function Find-Ollama {
 function Stop-Worker {
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $TaskName }
     Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" |
-        Where-Object { $_.CommandLine -match 'DispatchWorker\\worker\.py|line_bot\\worker\.py' -and $_.CommandLine -notmatch '--test' } |
+        Where-Object { $_.CommandLine -match 'DispatchWorker\\(worker|launcher)\.py|line_bot\\worker\.py' -and $_.CommandLine -notmatch '--test' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Say "  已停止舊的 worker（PID $($_.ProcessId)）" }
 }
 
@@ -60,9 +60,13 @@ function Test-WorkerKey($url, $key) {
     return $null
 }
 
-$workerSrc = @((Join-Path $PSScriptRoot 'worker.py'), (Join-Path (Split-Path $PSScriptRoot -Parent) 'worker.py')) |
-    Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $workerSrc) { throw '找不到 worker.py，請確認它和 install.ps1 放在同一個資料夾' }
+function Find-Source($name) {
+    @((Join-Path $PSScriptRoot $name), (Join-Path (Split-Path $PSScriptRoot -Parent) $name)) |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+$workerSrc   = Find-Source 'worker.py'
+$launcherSrc = Find-Source 'launcher.py'
+if (-not $workerSrc -or -not $launcherSrc) { throw '找不到 worker.py 或 launcher.py，請確認它們和 install.ps1 放在同一個資料夾' }
 if ($Unattended -and -not $KeyFile) { throw '-Unattended 一定要搭配 -KeyFile' }
 
 Say '==================== 派車 worker 安裝程式 ====================' Cyan
@@ -89,6 +93,10 @@ Step 2 '複製 worker 程式'
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Stop-Worker
 Copy-Item $workerSrc (Join-Path $InstallDir 'worker.py') -Force
+Copy-Item $launcherSrc (Join-Path $InstallDir 'launcher.py') -Force
+foreach ($f in 'worker.py.bak', 'skip_update.txt') {                 # 手動安裝 = 以這次的版本為準，清掉自動更新留下的紀錄
+    $p = Join-Path $InstallDir $f; if (Test-Path $p) { Remove-Item $p }
+}
 $cfgPath = Join-Path $InstallDir 'worker_config.json'
 if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json }
 else { $cfg = [pscustomobject]@{ apps_script_url = $DefaultUrl; model = $DefaultModel } }
@@ -192,14 +200,14 @@ Get-ChildItem $startup -Filter '*.lnk' | Where-Object { $shell.CreateShortcut($_
     ForEach-Object { Remove-Item $_.FullName; Say "  已移除舊的開機捷徑：$($_.Name)" }
 
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$action    = New-ScheduledTaskAction -Execute $py -Argument "`"$InstallDir\worker.py`"" -WorkingDirectory $InstallDir
+$action    = New-ScheduledTaskAction -Execute $py -Argument "`"$InstallDir\launcher.py`"" -WorkingDirectory $InstallDir
 $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
                 -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-    -Description '派車機器人 worker：登入 Windows 後自動執行，當掉 1 分鐘後自動重開' -Force | Out-Null
-Ok "已設定排程工作「$TaskName」：登入 Windows 後自動執行，當掉會自動重開"
+    -Description '派車機器人 worker：登入 Windows 後自動執行（launcher.py 負責當掉重開、自動更新後重開）' -Force | Out-Null
+Ok "已設定排程工作「$TaskName」：登入 Windows 後自動執行；worker 當掉 1 分鐘後重開，有新版會自動更新"
 
 $log = Join-Path $InstallDir 'worker.log'
 $before = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
@@ -222,5 +230,5 @@ Say "安裝位置：$InstallDir"
 Say "執行紀錄：$log"
 Say '提醒：'
 Say '  ・這台電腦要保持開機、登入 Windows，而且不要進入睡眠，worker 才會一直運作。'
-Say '  ・要更新 worker：拿到新的安裝包後，再雙擊一次「安裝.bat」。'
+Say '  ・worker 每小時會自動檢查更新；拿到新的安裝包時，再雙擊一次「安裝.bat」也可以。'
 Say '  ・要移除：雙擊「解除安裝.bat」。'

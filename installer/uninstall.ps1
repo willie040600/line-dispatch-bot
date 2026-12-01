@@ -17,7 +17,7 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Say '  [OK] 已移除開機自動執行' Green
 }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" |
-    Where-Object { $_.CommandLine -match 'DispatchWorker\\worker\.py' } |
+    Where-Object { $_.CommandLine -match 'DispatchWorker\\(worker|launcher)\.py' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Say '  [OK] worker 已停止' Green
 

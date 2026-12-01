@@ -4,14 +4,21 @@
 #   python worker.py                     正式跑
 # WORKER_KEY 放在同資料夾的 worker_key.txt（只放那一串，不要上傳或分享這個檔案）
 # Apps Script 網址、模型可以寫在同資料夾的 worker_config.json，例如 {"apps_script_url": "...", "model": "gemma3:4b"}
+# 自動更新：每小時問 Apps Script 有沒有新版（用 tools/publish_worker.ps1 發布），有就換掉自己，由 launcher.py 重開。
+#           worker_config.json 寫 "auto_update": false 可以關掉；"update_check_hours" 可以改檢查間隔。
+import base64
+import hashlib
 import json
 import os
 import re
+import shutil
+import socket
 import sys
 import time
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+SELF = os.path.abspath(__file__)
+HERE = os.path.dirname(SELF)
 
 
 def load_config():
@@ -30,6 +37,17 @@ LOG_FILE = os.path.join(HERE, "worker.log")
 OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL = os.environ.get("WORKER_MODEL") or CONFIG.get("model") or "gemma3:4b"  # 測別的模型時設 WORKER_MODEL
 POLL_SECONDS = 20
+AUTO_UPDATE = CONFIG.get("auto_update", True)                   # 設成 false 就不自動更新
+UPDATE_SECONDS = float(CONFIG.get("update_check_hours", 1)) * 3600
+UPDATED_EXIT_CODE = 3                                           # 告訴 launcher.py：剛更新完，馬上重開
+
+
+def file_sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+VERSION = file_sha(SELF)                                        # 版本 = 這個檔案的 SHA-256
 
 ORDER_PROMPT = """你是物流公司的派車助理。下面是 LINE 群組裡的一則訊息，請找出裡面所有「叫車趟次」，每一趟整理成 orders 裡的一筆。
 規則：
@@ -271,13 +289,48 @@ def wait_for_ollama():  # 開機時 Ollama 可能比 worker 晚啟動，先等�
             time.sleep(10)
 
 
+def check_update():
+    """問 Apps Script 有沒有新版 worker.py；有就換掉自己，回傳 True（由 launcher.py 重開）"""
+    r = call_script({"action": "update", "sha": VERSION}, tries=2)
+    new_sha = (r or {}).get("sha")
+    if not new_sha or new_sha == VERSION:
+        return False
+    skip = os.path.join(HERE, "skip_update.txt")              # launcher 退回舊版時記下的壞版本
+    if os.path.exists(skip) and open(skip, encoding="utf-8").read().strip() == new_sha:
+        return False
+    code = base64.b64decode(r["code"])
+    if hashlib.sha256(code).hexdigest() != new_sha:
+        print(time.strftime("%m/%d %H:%M"), "新版 worker 校驗碼不符，略過")
+        return False
+    try:
+        compile(code, "worker.py", "exec")                     # 語法有錯就不換
+    except SyntaxError as e:
+        print(time.strftime("%m/%d %H:%M"), "新版 worker 語法有錯，略過：", e)
+        return False
+    with open(SELF + ".new", "wb") as f:
+        f.write(code)
+    shutil.copyfile(SELF, SELF + ".bak")                        # 留一份舊版，launcher 退版用
+    os.replace(SELF + ".new", SELF)
+    print(time.strftime("%m/%d %H:%M"), "已更新 worker：%s → %s，重新啟動" % (VERSION[:8], new_sha[:8]))
+    return True
+
+
 def main():
-    print(time.strftime("%m/%d %H:%M"), "worker 啟動")
+    print(time.strftime("%m/%d %H:%M"), "worker 啟動，版本", VERSION[:8])
     wait_for_ollama()
     print(time.strftime("%m/%d %H:%M"), "Ollama 已就緒，開始拿工作")
+    host = socket.gethostname()
+    last_update_check = 0
     while True:
+        if AUTO_UPDATE and time.time() - last_update_check >= UPDATE_SECONDS:
+            last_update_check = time.time()
+            try:
+                if check_update():
+                    sys.exit(UPDATED_EXIT_CODE)
+            except Exception as e:
+                print(time.strftime("%m/%d %H:%M"), "檢查更新失敗：", e)
         try:
-            for job in call_script({"action": "jobs"}):
+            for job in call_script({"action": "jobs", "version": VERSION[:8], "host": host}):
                 start = time.time()
                 try:
                     result = run_job(job)

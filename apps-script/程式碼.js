@@ -67,10 +67,12 @@ function cfg_(name) {                                // 讀「設定」分頁
   const r = readRows_('設定').find(x => x['項目'] === name);
   return r ? String(r['值']).trim() : '';
 }
-function setCfg_(name, value) {
-  const r = readRows_('設定').find(x => x['項目'] === name);
-  if (r) setCells_('設定', r._row, { '值': value });
-  else appendRow_('設定', { '項目': name, '值': value });
+function setCfg_(name, value) {                     // 一律存成純文字，不然「2026/12/02 05:31」會被試算表自動轉成日期，比對就錯了
+  let r = readRows_('設定').find(x => x['項目'] === name);
+  if (!r) { appendRow_('設定', { '項目': name }); r = readRows_('設定').find(x => x['項目'] === name); }
+  const sh = SS.getSheetByName('設定');
+  const c = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].indexOf('值');
+  sh.getRange(r._row, c + 1).setNumberFormat('@').setValue(String(value));
 }
 function ids_(name) { return cfg_(name).split(/[,，\s]+/).filter(Boolean); }
 function log_(ev, result) {
@@ -143,7 +145,10 @@ function setupSheets() {
       ['華碩地點欄', '', '送貨地點那一欄的名稱；沒有就空著'],
       ['華碩材積欄', '', '才數那一欄的名稱；沒有就空著'],
       ['華碩日期順延', '是', 'Excel 沒有日期欄時：填「是」，出車日當成下一個工作日'],
-      ['離線通知日', '', '程式自動填']
+      ['離線通知日', '', '程式自動填'],
+      ['離線通知時段', '8-20', 'AI 電腦在這段時間（幾點到幾點）超過 30 分鐘沒上線就通知；下班會關機就照實際上班時間填'],
+      ['worker最後上線', '', '程式自動填（每 5 分鐘更新）'],
+      ['worker版本', '', '程式自動填']
     ];
     cfg.getRange(2, 1, rows.length, 3).setValues(rows);
   }
@@ -164,7 +169,8 @@ function enqueue_(type, ev, role, extra) {
 function workerApi_(e) {
   const req = JSON.parse(e.postData.contents || '{}');
   return withLock_(() => {
-    if (req.action === 'jobs') return json_(takeJobs_());
+    if (req.action === 'jobs') { workerSeen_(req); return json_(takeJobs_()); }
+    if (req.action === 'update') return json_(workerUpdate_(req.sha));                           // F12 自動更新
     if (req.action === 'result') { applyResult_(req.jobId, req.result, req.error); return json_({ ok: true }); }
     return json_({ error: '不認得的 action' });
   });
@@ -501,8 +507,9 @@ function handleDirect_(ev) {
   log_(ev, ev.type === 'follow' ? '加好友' + (allowed ? '' : '（未開通）') : allowed ? '私訊查詢' : '私訊（未開通）');
   if (!allowed) return reply_(ev.replyToken, '這個帳號只提供公司內部查詢，需要開通請聯絡管理員。');
   const text = ev.type === 'message' && ev.message.type === 'text' ? ev.message.text.trim() : '';
+  if (/狀態/.test(text)) return reply_(ev.replyToken, statusReport_());
   if (/未派|沒派|待派|還有|哪些/.test(text)) return reply_(ev.replyToken, unassignedReport_(text));
-  reply_(ev.replyToken, '可以私訊問我：\n・未派（今天到未來 3 天，含之前漏派的）\n・今天未派\n・明天未派\n・12/9 未派');
+  reply_(ev.replyToken, '可以私訊問我：\n・未派（今天到未來 3 天，含之前漏派的）\n・今天未派\n・明天未派\n・12/9 未派\n・狀態（AI 電腦有沒有在跑）');
 }
 
 // 依問句裡的日期挑出「待轉發」「已轉發」的單，分成還沒轉、大車沒派、小車沒派
@@ -552,13 +559,51 @@ function dailySummary() {
   });
 }
 
-// F10：每 30 分鐘看一次，佇列有工作等超過 20 分鐘就通知（一天最多一次）
+// F10：每 30 分鐘看一次，一天最多通知一次：
+//   ・佇列有工作等超過 20 分鐘
+//   ・「離線通知時段」內（預設 8-20 點），worker 超過 30 分鐘沒上線（下班關機不會被吵）
 function checkWorker() {
-  const old = fmt_(new Date(Date.now() - 20 * 60000), 'yyyy/MM/dd HH:mm');
-  const stuck = readRows_('AI佇列').filter(j => j['狀態'] === '待處理' && j['建立時間'] < old);
-  if (!stuck.length || cfg_('離線通知日') === today_()) return;
+  if (cfg_('離線通知日') === today_()) return;
+  const ago = min => fmt_(new Date(Date.now() - min * 60000), 'yyyy/MM/dd HH:mm');
+  const stuck = readRows_('AI佇列').filter(j => j['狀態'] === '待處理' && j['建立時間'] < ago(20));
+  const seen = cfg_('worker最後上線');
+  const hours = (cfg_('離線通知時段') || '8-20').split('-').map(Number);
+  const hour = Number(fmt_(new Date(), 'H'));
+  const silent = seen && seen < ago(30) && hour >= hours[0] && hour < hours[1];
+  if (!stuck.length && !silent) return;
   setCfg_('離線通知日', today_());
-  pushNotify_(`AI 電腦可能沒開：有 ${stuck.length} 則訊息等超過 20 分鐘還沒處理。開機後會自動補做。`);
+  pushNotify_(stuck.length
+    ? `AI 電腦可能沒開：有 ${stuck.length} 則訊息等超過 20 分鐘還沒處理。開機後會自動補做。`
+    : `AI 電腦可能沒開或 worker 停了（最後上線 ${seen.slice(5)}）。新訊息會先排隊，開機後自動補做。`);
+}
+
+// ==================== F12 健康檢查、自動更新 ====================
+// worker 每 20 秒拿一次工作；每 5 分鐘記一次「最後上線」和版本到「設定」分頁（不用每次都寫）
+function workerSeen_(req) {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('workerSeen')) return;
+  cache.put('workerSeen', '1', 300);
+  setCfg_('worker最後上線', now_());
+  if (req.version) setCfg_('worker版本', req.version + (req.host ? '（' + req.host + '）' : ''));
+}
+
+// 新版 worker.py 由 tools/publish_worker.ps1 寫進 worker_code.js（WORKER_PY_SHA、WORKER_PY_B64）
+function workerUpdate_(sha) {
+  if (typeof WORKER_PY_SHA === 'undefined' || sha === WORKER_PY_SHA) return {};
+  return { sha: WORKER_PY_SHA, code: WORKER_PY_B64 };
+}
+
+// 私訊「狀態」：給老闆、管理員看 worker 有沒有在跑
+function statusReport_() {
+  const q = readRows_('AI佇列');
+  const waiting = q.filter(j => j['狀態'] === '待處理' || j['狀態'] === '處理中');
+  const failed = q.filter(j => j['狀態'] === '錯誤' && j['建立時間'] >= addDays_(-1));
+  const latest = typeof WORKER_PY_SHA === 'undefined' ? '' : WORKER_PY_SHA.slice(0, 8);
+  const ver = cfg_('worker版本');
+  return `worker 最後上線：${cfg_('worker最後上線') || '沒有紀錄'}\n` +
+    `worker 版本：${ver || '不明'}` + (latest && ver && !ver.startsWith(latest) ? `（最新是 ${latest}，一小時內會自動更新）` : '') + '\n' +
+    `排隊中的訊息：${waiting.length} 則` + (waiting.length ? `（最早 ${waiting[0]['建立時間'].slice(5)}）` : '') + '\n' +
+    `最近一天處理失敗：${failed.length} 則` + (failed.length ? '（請看「AI佇列」分頁的「結果」欄）' : '');
 }
 
 // 每週日凌晨：訊息紀錄留 90 天，AI 佇列完成的留 7 天，試算表才不會越跑越慢
