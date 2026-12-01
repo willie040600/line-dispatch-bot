@@ -33,6 +33,7 @@ function handleEvent_(ev) {
     appendRow_('群組', { '群組名稱': groupName_(ev.source.groupId), '群組ID': ev.source.groupId });
     return;
   }
+  if (ev.source.type === 'user') return handleDirect_(ev);                                          // F11 私訊查詢
   if (ev.type !== 'message' || !ev.source.groupId) return;
   log_(ev, '收到');
   handleMessage_(ev); // 5-9 會寫
@@ -490,6 +491,50 @@ function remind_(from, to, label) {
   let msg = `${label}還有 ${list.length} 趟沒派：\n` + list.map(line).join('\n');
   if (noDate.length) msg += `\n\n日期不明 ${noDate.length} 趟，請確認：\n` + noDate.map(line).join('\n');
   pushNotify_(msg);
+}
+
+// F11：老闆、調度私訊機器人查「還有哪些車沒派」。用回覆（reply），不算推播則數
+function handleDirect_(ev) {
+  if (ev.type !== 'message' && ev.type !== 'follow') return;
+  const allowed = ids_('派車人ID').concat(ids_('提醒對象ID')).includes(ev.source.userId);
+  log_(ev, ev.type === 'follow' ? '加好友' + (allowed ? '' : '（未開通）') : allowed ? '私訊查詢' : '私訊（未開通）');
+  if (!allowed) return reply_(ev.replyToken, '這個帳號只提供公司內部查詢，需要開通請聯絡管理員。');
+  const text = ev.type === 'message' && ev.message.type === 'text' ? ev.message.text.trim() : '';
+  if (/未派|沒派|待派|還有|哪些/.test(text)) return reply_(ev.replyToken, unassignedReport_(text));
+  reply_(ev.replyToken, '可以私訊問我：\n・未派（今天到未來 3 天，含之前漏派的）\n・今天未派\n・明天未派\n・12/9 未派');
+}
+
+// 依問句裡的日期挑出「待轉發」「已轉發」的單，分成還沒轉、大車沒派、小車沒派
+function unassignedReport_(text) {
+  let from = '0000/00/00', to = addDays_(3), label = '今天到未來 3 天（含之前漏派的）';
+  const md = text.match(/(\d{1,2})\s*[\/月]\s*(\d{1,2})/);
+  if (/今天|今日/.test(text)) { to = today_(); label = '今天（含之前漏派的）'; }
+  else if (/明天|明日/.test(text)) { from = to = addDays_(1); label = '明天'; }
+  else if (/後天/.test(text)) { from = to = addDays_(2); label = '後天'; }
+  else if (md) {
+    const y = Number(today_().slice(0, 4)), mmdd = md[1].padStart(2, '0') + '/' + md[2].padStart(2, '0');
+    from = to = (y + '/' + mmdd) < addDays_(-180) ? (y + 1) + '/' + mmdd : y + '/' + mmdd;   // 12 月問 1/5 = 明年
+    label = mmdd + ' ';
+  }
+  const open = readRows_('訂單').filter(o => ['待轉發', '已轉發'].includes(o['狀態']));
+  const list = open.filter(o => o['取貨日期'] && o['取貨日期'] >= from && o['取貨日期'] <= to)
+    .sort((a, b) => (a['取貨日期'] + a['取貨時間']).localeCompare(b['取貨日期'] + b['取貨時間']));
+  const noDate = from === '0000/00/00' ? open.filter(o => !o['取貨日期']) : [];
+  if (!list.length && !noDate.length) return `${label}沒有未派的車 👍`;
+
+  const short = s => String(s || '').split(/[,，]/)[0].trim().slice(0, 14);
+  const line = o => `・${o['取貨日期'] ? o['取貨日期'].slice(5) + ' ' : ''}${o['取貨時間'] ? o['取貨時間'] + ' ' : ''}${o['客戶']}` +
+    (o['取貨地點'] || o['交貨地點'] ? ` ${short(o['取貨地點'])}→${short(o['交貨地點'])}` : (o['貨量'] ? ' ' + o['貨量'] : '')) +
+    (o['急單'] === '是' ? ' 【急】' : '') + (o['缺資料'] ? `（缺${o['缺資料']}）` : '');
+  const part = (title, xs) => xs.length ? `\n\n【${title}】${xs.length} 趟\n` + xs.map(line).join('\n') : '';
+  const moved = list.filter(o => o['狀態'] === '已轉發');
+  const msg = `${label}還有 ${list.length + noDate.length} 趟沒派` +
+    part('還沒轉到大、小車群', list.filter(o => o['狀態'] === '待轉發')) +
+    part('大車群，還沒指定司機', moved.filter(o => o['車型'] === '大車')) +
+    part('小車群，還沒指定司機', moved.filter(o => o['車型'] === '小車')) +
+    part('已轉發，車型不明', moved.filter(o => o['車型'] !== '大車' && o['車型'] !== '小車')) +
+    part('日期不明，請確認', noDate);
+  return msg.length > 4800 ? msg.slice(0, 4800) + '\n…太長了，其餘請看試算表' : msg;
 }
 
 // F9：22:00 寫一列每日總表
