@@ -478,7 +478,8 @@ function checkAsus() {
   pushNotify_(msg);                                         // 合成一則，省則數
 }
 
-// F5：07:30 看今天和之前（隔日補位）；17:30、19:30、21:00 看未來 3 天（週五就會包含週末和週一）
+// F5：07:30 看今天和之前（隔日補位）；17:30 看未來 3 天（週五就會包含週末和週一）
+//     19:30、21:00 已拿掉（省推播則數），老闆要看就私訊機器人「未派」
 function remindToday()    { remind_('0000/00/00', today_(), '今天和之前'); }
 function remindUpcoming() { remind_(addDays_(1), addDays_(3), '未來 3 天'); }
 function remind_(from, to, label) {
@@ -584,8 +585,6 @@ function setupTriggers() {
   at('remindToday', 7, 30);
   at('checkAsus', 16, 45);
   at('remindUpcoming', 17, 30);
-  at('remindUpcoming', 19, 30);
-  at('remindUpcoming', 21, 0);
   at('dailySummary', 22, 0);
   ScriptApp.newTrigger('checkWorker').timeBased().everyMinutes(30).create();
   ScriptApp.newTrigger('cleanup').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).create();
