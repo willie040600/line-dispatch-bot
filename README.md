@@ -83,15 +83,30 @@ npx wrangler tail
 6. 請使用者貼 WORKER_KEY（畫面不顯示），並向 Apps Script 驗證。
 7. 建 Windows 排程工作 `DispatchWorker`：登入後自動執行、當掉 1 分鐘後重開；順便移除舊版的開機捷徑。
 
-這台筆電已經改用安裝版（2026/12/02），**桌面 line_bot 裡的 `worker.py` 現在只是原始碼**。改完要生效：
+這台筆電已經改用安裝版（2026/12/02），**桌面 line_bot 裡的 `worker.py` 現在只是原始碼**。
+
+## 發布新版 worker（自動更新）
+
+改完 `worker.py` 後執行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\publish_worker.ps1 -Note "這次改了什麼"
+```
+它會把 worker.py 寫進 `apps-script/worker_code.js`，再 clasp push＋deploy。各台電腦上的 worker 每小時問一次 Apps Script，有新版就：
+核對 SHA-256 → 檢查語法 → 留 `worker.py.bak` → 換掉自己 → 由 `launcher.py` 重開。
+新版一啟動就連續當掉 3 次，launcher 會換回 `.bak`，並把壞版本記在 `skip_update.txt`，之後不會再更新到它。
+
+`launcher.py` 不會自動更新；改它要重跑安裝程式（或重新打包給對方）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\make_package.ps1
 ```
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
-```
+## 健康檢查
+
+- worker 每次拿工作會帶版本和電腦名稱，Apps Script 每 5 分鐘把「worker最後上線」「worker版本」寫進「設定」分頁。
+- 每 30 分鐘檢查：佇列有工作等超過 20 分鐘，或「離線通知時段」（預設 `8-20` 點）內超過 30 分鐘沒上線，就私訊提醒對象（一天最多一次）。
+- 老闆、管理員私訊機器人「狀態」：最後上線、版本、排隊數、最近一天失敗數（回覆不算推播則數）。
 
 查 worker 狀態（排程、行程、開機捷徑、最後幾行紀錄）：
 
