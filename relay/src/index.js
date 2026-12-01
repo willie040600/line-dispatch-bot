@@ -17,7 +17,7 @@ export default {
     if (req.method !== 'POST' || url.pathname !== '/line') return new Response('not found', { status: 404 });
 
     const body = await req.text();
-    if (!(await validSignature(body, req.headers.get('x-line-signature'), env.CHANNEL_SECRET))) {
+    if (!(await validSignature(body, req.headers.get('x-line-signature'), (env.CHANNEL_SECRET || '').trim()))) {
       return new Response('bad signature', { status: 401 });
     }
     ctx.waitUntil(deliver(body, env));
@@ -54,7 +54,7 @@ async function deliver(body, env) {
 // 送給 Apps Script，回應內容是 OK 才算成功
 async function forward(body, env, timeoutMs) {
   try {
-    const r = await fetch(env.GAS_URL, {
+    const r = await fetch(env.GAS_URL.trim(), {
       method: 'POST',
       body,
       headers: { 'content-type': 'application/json' },
