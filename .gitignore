@@ -1,0 +1,17 @@
+# 金鑰和執行紀錄不進版本庫
+worker_key.txt
+worker.log
+*.log
+
+# 對話紀錄有客戶資料，只留在本機
+對話紀錄/
+
+# clasp 登入資訊（在使用者家目錄，保險起見也排除）
+.clasprc.json
+
+# 打包產物
+build/
+dist/
+__pycache__/
+node_modules/
+.wrangler/
