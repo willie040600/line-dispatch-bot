@@ -40,6 +40,9 @@ clasp.cmd deploy -i AKfycbxvr8swlgLjkxmUJIVd6dDCzcRp0U8hMeRK-bqRPQNBXoZydhuLtHyP
 npx wrangler deploy
 ```
 部署後 LINE Developers 的 Webhook URL 填 `https://line-dispatch-relay.<你的子網域>.workers.dev/line`。
+目前（測試帳號）：`https://line-dispatch-relay.line-dispatch-relay.workers.dev/line`，2026/12/02 起 LINE 已改走中繼站。
+
+在這台筆電的 PowerShell 要打 `npx.cmd`（系統擋 `.ps1`，直接打 `npx` 會失敗）。
 
 兩個祕密只設一次（指令會叫你貼上值，不會留在程式裡）：
 
