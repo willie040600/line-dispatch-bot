@@ -8,10 +8,14 @@ function doPost(e) {
   if (key === PROPS.getProperty('WORKER_KEY')) return workerApi_(e);   // 5-7 會寫
   if (key !== PROPS.getProperty('WEBHOOK_KEY')) return text_('NG');
   const body = JSON.parse(e.postData.contents);
+  const seen = CacheService.getScriptCache();       // 中繼站重送同一則時不重複處理（記 6 小時）
   withLock_(() => {
     (body.events || []).forEach(ev => {
+      const id = ev.webhookEventId && 'ev' + ev.webhookEventId;
+      if (id && seen.get(id)) return;
       try { handleEvent_(ev); }
       catch (err) { log_(ev, '錯誤：' + err); }
+      if (id) seen.put(id, '1', 21600);
     });
   });
   return text_('OK');
@@ -231,7 +235,7 @@ function handleMessage_(ev) {
     const noId = !ev.source.userId && text.includes('@');                                           // 電腦版 LINE 可能沒帶使用者ID
     if (isDispatcher || noId) {                                                                     // F3
       enqueue_('dispatch', ev, role, { '內容': text });
-      const n = (text.match(/@/g) || []).length;
+      const n = (text.match(/^\s*@/gm) || []).length;                                            // 只算行首的 @（行中間的「盤貨給 @杰宏」不算）
       return reply_(ev.replyToken, '✅ 收到派車訊息' + (n ? '（' + n + ' 位司機）' : '') + '，配對中');   // 沒看到這句 = 訊息沒送到，請重貼
     }
     if (ORDER_WORDS.test(text)) {                                                                   // F2

@@ -1,0 +1,16 @@
+name = "line-dispatch-relay"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# 轉送失敗的訊息放這裡重試
+[[queues.producers]]
+queue = "line-events-retry"
+binding = "RETRY"
+
+[[queues.consumers]]
+queue = "line-events-retry"
+max_batch_size = 1
+max_retries = 100
+
+[observability]
+enabled = true
