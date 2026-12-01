@@ -96,7 +96,11 @@ function nextWorkday_(d) {                           // 下一個工作日（只
 function lineApi_(path, method, payload) {
   const opt = { method: method, headers: { Authorization: 'Bearer ' + PROPS.getProperty('LINE_TOKEN') }, muteHttpExceptions: true };
   if (payload) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(payload); }
-  return JSON.parse(UrlFetchApp.fetch('https://api.line.me/v2/bot' + path, opt).getContentText() || '{}');
+  const res = UrlFetchApp.fetch('https://api.line.me/v2/bot' + path, opt);
+  if (res.getResponseCode() >= 400) {                // 回覆、推播失敗要留紀錄，不然看不出來
+    appendRow_('訊息紀錄', { '時間': now_(), '內容': path, '處理結果': 'LINE API 錯誤 ' + res.getResponseCode() + '：' + res.getContentText().slice(0, 200) });
+  }
+  return JSON.parse(res.getContentText() || '{}');
 }
 function groupName_(groupId) { return lineApi_('/group/' + groupId + '/summary', 'get').groupName || ''; }
 function reply_(token, text) { lineApi_('/message/reply', 'post', { replyToken: token, messages: [{ type: 'text', text: text.slice(0, 4900) }] }); }
