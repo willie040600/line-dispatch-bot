@@ -70,6 +70,31 @@ npx wrangler tail
 
 注意：本機的 `wrangler dev` 在這台筆電會當掉（缺 Visual C++ 執行元件），測試改用 Node 直接跑程式。
 
-## 改 worker
+## worker 安裝包
 
-改完 `worker.py` 後重開 worker（結束 `pythonw` 的 worker.py，再執行開機資料夾裡的「派車 worker」捷徑）。
+`installer/` 是安裝程式，`tools/make_package.ps1` 會把它和最新的 `worker.py` 打包成 `dist/派車worker安裝包.zip`（dist 不進版本庫）。
+
+安裝程式做的事（重複執行沒關係，裝過的會跳過，等於更新）：
+1. 檢查記憶體、顯示卡、硬碟空間。
+2. 程式放到 `%LOCALAPPDATA%\DispatchWorker`，Apps Script 網址和模型寫在 `worker_config.json`。
+3. 下載 Python 3.14.10 免安裝版（python.org，比對官方 SHA-256），只給 worker 用。
+4. 沒有 Ollama 就用 winget 裝（失敗改從官方 GitHub 下載並比對校驗碼）。
+5. 下載 AI 模型。
+6. 請使用者貼 WORKER_KEY（畫面不顯示），並向 Apps Script 驗證。
+7. 建 Windows 排程工作 `DispatchWorker`：登入後自動執行、當掉 1 分鐘後重開；順便移除舊版的開機捷徑。
+
+這台筆電已經改用安裝版（2026/12/02），**桌面 line_bot 裡的 `worker.py` 現在只是原始碼**。改完要生效：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\make_package.ps1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
+```
+
+查 worker 狀態（排程、行程、開機捷徑、最後幾行紀錄）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\check_worker.ps1
+```

@@ -3,6 +3,7 @@
 #   python worker.py --test "訂單文字" [群組角色]   只測 AI，不碰試算表（角色預設 專車）
 #   python worker.py                     正式跑
 # WORKER_KEY 放在同資料夾的 worker_key.txt（只放那一串，不要上傳或分享這個檔案）
+# Apps Script 網址、模型可以寫在同資料夾的 worker_config.json，例如 {"apps_script_url": "...", "model": "gemma3:4b"}
 import json
 import os
 import re
@@ -10,10 +11,24 @@ import sys
 import time
 import urllib.request
 
-APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxvr8swlgLjkxmUJIVd6dDCzcRp0U8hMeRK-bqRPQNBXoZydhuLtHyPHI2PHOSdWZJvvQ/exec"
-KEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker_key.txt")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_config():
+    try:
+        with open(os.path.join(HERE, "worker_config.json"), encoding="utf-8-sig") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+CONFIG = load_config()
+APPS_SCRIPT_URL = CONFIG.get("apps_script_url") or \
+    "https://script.google.com/macros/s/AKfycbxvr8swlgLjkxmUJIVd6dDCzcRp0U8hMeRK-bqRPQNBXoZydhuLtHyPHI2PHOSdWZJvvQ/exec"
+KEY_FILE = os.path.join(HERE, "worker_key.txt")
+LOG_FILE = os.path.join(HERE, "worker.log")
 OLLAMA_URL = "http://localhost:11434/api/chat"
-MODEL = os.environ.get("WORKER_MODEL") or "gemma3:4b"  # 這台筆電先用 4B；測別的模型時設 WORKER_MODEL
+MODEL = os.environ.get("WORKER_MODEL") or CONFIG.get("model") or "gemma3:4b"  # 測別的模型時設 WORKER_MODEL
 POLL_SECONDS = 20
 
 ORDER_PROMPT = """你是物流公司的派車助理。下面是 LINE 群組裡的一則訊息，請找出裡面所有「叫車趟次」，每一趟整理成 orders 裡的一筆。
@@ -280,8 +295,9 @@ def main():
 
 if __name__ == "__main__":
     if sys.stdout is None:  # 用 pythonw 開機啟動時沒有視窗，訊息改寫到 worker.log
-        log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.log"),
-                   "a", encoding="utf-8", buffering=1)
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 5 * 1024 * 1024:
+            os.replace(LOG_FILE, LOG_FILE + ".1")  # 超過 5 MB 換新檔，舊的留一份
+        log = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = log
     elif hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
