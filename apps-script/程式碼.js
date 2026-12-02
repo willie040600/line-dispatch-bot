@@ -144,7 +144,7 @@ function setupSheets() {
       ['華碩日期欄', '', '出車日那一欄的名稱；沒有就空著'],
       ['華碩地點欄', '', '送貨地點那一欄的名稱；沒有就空著'],
       ['華碩材積欄', '', '才數那一欄的名稱；沒有就空著'],
-      ['華碩日期順延', '是', 'Excel 沒有日期欄時：填「是」，出車日當成下一個工作日'],
+      ['華碩日期順延', '否', '華碩彙總上的日期就是出車日（例：11/19 貼「11/20 材積」）→ 填「否」；只有日期是結單日時才填「是」，出車日順延到下一個工作日'],
       ['離線通知日', '', '程式自動填'],
       ['離線通知時段', '8-20', 'AI 電腦在這段時間（幾點到幾點）超過 30 分鐘沒上線就通知；下班會關機就照實際上班時間填'],
       ['worker最後上線', '', '程式自動填（每 5 分鐘更新）'],
@@ -528,7 +528,10 @@ function unassignedReport_(text) {
   const list = open.filter(o => o['取貨日期'] && o['取貨日期'] >= from && o['取貨日期'] <= to)
     .sort((a, b) => (a['取貨日期'] + a['取貨時間']).localeCompare(b['取貨日期'] + b['取貨時間']));
   const noDate = from === '0000/00/00' ? open.filter(o => !o['取貨日期']) : [];
-  if (!list.length && !noDate.length) return `${label}沒有未派的車 👍`;
+  // 剛貼的訊息 AI 還沒讀完，單還不在「訂單」裡；先講清楚，免得以為沒有單
+  const reading = readRows_('AI佇列').filter(j => j['狀態'] === '待處理' || j['狀態'] === '處理中').length;
+  const tail = reading ? `\n\n（還有 ${reading} 則訊息 AI 正在讀，1～2 分鐘後再問一次會比較準）` : '';
+  if (!list.length && !noDate.length) return `${label}沒有未派的車 👍` + tail;
 
   const short = s => String(s || '').split(/[,，]/)[0].trim().slice(0, 14);
   const line = o => `・${o['取貨日期'] ? o['取貨日期'].slice(5) + ' ' : ''}${o['取貨時間'] ? o['取貨時間'] + ' ' : ''}${o['客戶']}` +
@@ -542,7 +545,7 @@ function unassignedReport_(text) {
     part('小車群，還沒指定司機', moved.filter(o => o['車型'] === '小車')) +
     part('已轉發，車型不明', moved.filter(o => o['車型'] !== '大車' && o['車型'] !== '小車')) +
     part('日期不明，請確認', noDate);
-  return msg.length > 4800 ? msg.slice(0, 4800) + '\n…太長了，其餘請看試算表' : msg;
+  return (msg.length > 4700 ? msg.slice(0, 4700) + '\n…太長了，其餘請看試算表' : msg) + tail;
 }
 
 // F9：22:00 寫一列每日總表

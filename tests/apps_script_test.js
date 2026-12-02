@@ -68,6 +68,11 @@ check('明天未派只有乙公司', (r = ask('Uadmin', '明天未派')).include
 const d10 = day(10).slice(5).replace(/^0/, '').replace('/0', '/');
 check(`指定日期（${d10}）`, ask('Uboss', d10 + ' 未派').includes('戊公司'));
 check('其他內容回用法說明', ask('Uboss', '你好').includes('可以私訊問我'));
+check('AI 佇列沒有工作 → 不加提醒', !ask('Uboss', '未派').includes('正在讀'));
+sheets['AI佇列'] = [{ '狀態': '待處理' }, { '狀態': '處理中' }, { '狀態': '完成' }];
+check('AI 還在讀 2 則 → 回覆加提醒', ask('Uboss', '未派').includes('還有 2 則訊息 AI 正在讀'));
+check('沒有未派的車也加提醒', ask('Uboss', '後天未派').includes('沒有未派的車') && ask('Uboss', '後天未派').includes('正在讀'));
+sheets['AI佇列'] = [];
 check('沒開通的人被擋下', ask('Ustranger', '未派').includes('需要開通') && logs.at(-1) === '私訊（未開通）');
 
 // ---------- F12 自動更新 ----------

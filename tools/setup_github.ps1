@@ -38,8 +38,12 @@ Add-UserPath (Join-Path $GhDir 'bin')
 Write-Host "[OK] GitHub CLI：$(& $gh --version | Select-Object -First 1)" -ForegroundColor Green
 
 # 3. 登入（在瀏覽器輸入畫面上的一次性代碼、按授權）
-& $gh auth status 2>$null | Out-Null
-if ($LASTEXITCODE) {
+function Invoke-Quiet([scriptblock]$cmd) {   # 跑外部指令、丟掉輸出（5.1 的 2>$null 遇到 Stop 會變成錯誤中斷）
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $cmd *> $null } finally { $ErrorActionPreference = $old }
+    return $LASTEXITCODE
+}
+if (Invoke-Quiet { & $gh auth status }) {
     Write-Host ''
     Write-Host '接下來會顯示一組一次性代碼，按 Enter 開瀏覽器，登入 GitHub 後貼上代碼、按 Authorize。' -ForegroundColor Yellow
     & $gh auth login --hostname github.com --git-protocol https --web
@@ -51,7 +55,7 @@ Write-Host "[OK] 已登入 GitHub：$(& $gh api user -q .login)" -ForegroundColo
 # 4. 建私人庫並上傳
 Push-Location $root
 try {
-    if (git remote 2>$null | Select-String -SimpleMatch 'origin') {
+    if ((git remote) -contains 'origin') {
         Write-Host '已經有 origin，直接上傳' -ForegroundColor Cyan
         git push -u origin main
     } else {
